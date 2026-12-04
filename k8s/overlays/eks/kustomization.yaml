@@ -1,0 +1,18 @@
+# The cloud target (ADR-016 §2): never applied. CI renders and validates it
+# only. A cluster that pulls from a registry references the image by digest,
+# never by a tag (§1). REGISTRY and IMAGE_DIGEST are placeholders a deploy
+# replaces; no account, region, hostname or address belongs in the repo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The namespace infra/terraform creates, the only one its deploy role may
+# change (ADR-016 §6).
+namespace: quant-btc
+
+resources:
+  - ../../base
+
+images:
+  - name: quant-btc-api
+    newName: REGISTRY/quant-btc-api
+    digest: sha256:IMAGE_DIGEST

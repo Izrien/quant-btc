@@ -1,0 +1,30 @@
+# Project-level line-ending and text-detection discipline.
+# Defends the index against contributors with varying core.autocrlf settings
+# (Windows default true, Linux/macOS default false/input). Every text file
+# stores LF in the index regardless of working-tree representation.
+#
+# `text=auto`: Git heuristic decides text vs binary, then enforces LF.
+# `text`     : unconditionally text (no heuristic). Use where CRLF would
+#              actively break execution (shell shebangs, YAML/TOML parsers).
+
+# Catch-all: every file Git detects as text is stored LF. Specific rules
+# below override this for their patterns (last match wins).
+*                   text=auto eol=lf
+
+# Self-referential: the line-ending discipline file itself is canonically LF.
+.gitattributes      text eol=lf
+
+# Source code and documentation
+*.py                text=auto eol=lf
+*.md                text=auto eol=lf
+*.txt               text=auto eol=lf
+
+# Configuration files where CRLF actively breaks tooling
+*.sh                text eol=lf
+*.yml               text eol=lf
+*.yaml              text eol=lf
+*.toml              text eol=lf
+*.cfg               text eol=lf
+*.ini               text eol=lf
+*.json              text eol=lf
+

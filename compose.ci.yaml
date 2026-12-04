@@ -1,0 +1,13 @@
+# Override: serve the synthetic artifact instead of the committed one.
+#
+# CI's Docker job adds this file only when src/api/artifacts/vol1_models.json
+# is absent; otherwise it runs compose.yaml alone, so it starts the image as
+# shipped. The synthetic artifact (all-zero
+# provenance, as of 2026-01-01) is mounted read-only from the checkout and
+# never enters the image.
+services:
+  api:
+    environment:
+      QUANT_BTC_VOL1_MODELS: /opt/vol1/vol1_models.json
+    volumes:
+      - ./tests/fixtures/api/vol1_models_synthetic.json:/opt/vol1/vol1_models.json:ro

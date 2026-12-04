@@ -1,0 +1,28 @@
+# The local and CI cluster (ADR-016 §1, §2). The image is the one built on this
+# machine under the name below and loaded straight into the kind node
+# (`kind load docker-image quant-btc-api:local`). The node pulls nothing:
+# imagePullPolicy is Never, so a missing image fails the pod instead of
+# reaching a registry. CI builds under this same name and checks that every pod
+# runs the image it built.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+images:
+  - name: quant-btc-api
+    newTag: local
+
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: quant-btc-api
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                imagePullPolicy: Never

@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (gitignored) and replace every placeholder. The
+# real values never belong in the repository.
+region                  = "REGION"
+cluster_name            = "CLUSTER_NAME"
+ecr_repository_name     = "REPOSITORY_NAME"
+github_repository       = "OWNER/REPOSITORY"
+vpc_cidr                = "VPC_CIDR"
+api_public_access_cidrs = ["ADMIN_CIDR"]
+# kubernetes_version defaults to "1.37".

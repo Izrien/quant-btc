@@ -1,0 +1,28 @@
+# Exact dependency closure of the forecasting service (src/api/ and
+# src/vol1_core/), for CPython 3.11 on Linux x86_64. The Dockerfile
+# installs it with --no-deps and then runs `pip check`, so a missing or
+# inconsistent pin fails the build instead of pulling an unpinned transitive
+# dependency.
+#
+# The relock passes this file as a constraint (-c), so requirements.lock pins
+# these packages at exactly these versions (docs/dependency_lock.md); bump a
+# version here first. Resolved 2026-10-21 with pip's resolver for manylinux /
+# cp311, holding the packages already in the lock at their lock versions;
+# every release below was at least 14 days old then. numpy joined on
+# 2026-10-22 at the lock's own pin. opentelemetry-api moved from 1.45.1
+# to 1.45.2 on 2026-12-04 for GHSA-mf5v-w3w3-f6cg (1.45.2 uploaded 2026-10-29).
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+fastapi==0.142.2
+h11==0.16.0
+idna==3.18
+numpy==2.4.6                 # src/vol1_core, the forecast core; no dependencies
+opentelemetry-api==1.45.2    # a hard dependency of fastapi >= 0.142
+pydantic==2.13.5
+pydantic-core==2.46.5
+starlette==1.7.0
+typing-extensions==4.16.0
+typing-inspection==0.4.4
+uvicorn==0.54.0

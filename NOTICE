@@ -1,0 +1,21 @@
+quant-btc
+Copyright (c) 2026 Izrien
+
+The code and documentation in this repository are licensed under the MIT
+License (see LICENSE). These parts are not:
+
+- tests/fixtures/perp/ holds small samples of Binance market data, kept so the
+  tests run offline. The three .zip files are Binance Vision datasets
+  (data.binance.vision), unmodified, licensed under CC BY-NC-SA 4.0;
+  attribution: Binance Vision. The .csv files come from Binance's public API
+  and remain subject to Binance's terms of use.
+
+- Results computed from Binance market data are licensed under CC BY-NC-SA 4.0
+  (https://creativecommons.org/licenses/by-nc-sa/4.0/); attribution: market data
+  from Binance and Binance Vision. They are the data files in reports/ (.csv,
+  .json) and src/api/artifacts/vol1_models.json, except the two run records
+  reports/*.attempt.json, which hold no market data and are under the MIT
+  License. The written reports in reports/ (.md) are documentation, under the
+  MIT License.
+
+Binance does not sponsor or endorse this project.

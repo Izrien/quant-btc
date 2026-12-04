@@ -1,0 +1,91 @@
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# === Virtual environments ===
+.venv/
+venv/
+env/
+
+# === Jupyter ===
+.ipynb_checkpoints/
+
+# === Data files (regenerable, large) ===
+data/raw/
+data/processed/
+# USDⓈ-M perp klines + funding + premium index (src/data loaders)
+data/perp/
+
+# === Secrets ===
+.env
+.env.*
+# Any PEM, key, or credentials file anywhere in the tree
+*.pem
+*.key
+*_credentials
+*_credentials.json
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# === OS ===
+.DS_Store
+Thumbs.db
+
+# === mypy / ruff cache ===
+.mypy_cache/
+.ruff_cache/
+
+# === pytest ===
+.pytest_cache/
+htmlcov/
+.coverage
+
+# === Local runtime output (never committed) ===
+logs/
+metrics.jsonl
+data/live_trading_results.jsonl
+data/paper_trading_results.jsonl
+data/reconciliation_results.jsonl
+data/parity_log.jsonl
+
+# === MLflow local store (ADR-014) ===
+# The registry of the served fits lives outside the checkout at gate 2, and
+# --store-root has no default; these keep a store passed as the repo root out
+# of git.
+mlflow.db
+mlartifacts/
+mlruns/
+
+# === Serialized model artifacts ===
+# Trained models are regenerable from code + data; versioning them in Git
+# bloats the repo without benefit. If we later need reproducible model
+# artifacts for audit, that's an MLflow or S3 problem, not a Git problem.
+notebooks/models/
+
+# === Experiments (local scratchpad, preserved artifacts) ===
+# Contents are exploratory and not part of project state. Binary model
+# artifacts, CSVs, and anything else under experiments/ stays local.
+experiments/
+.tmp/
+
+# === Terraform (ADR-016 §6) ===
+# Downloaded providers and modules, local state (it would hold the real
+# names and identifiers) and the real variable values all stay local; only
+# terraform.tfvars.example and .terraform.lock.hcl are committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+*.auto.tfvars
+crash.log

@@ -1,0 +1,21 @@
+# ADR-016 §3: ingress on the service port only, and no egress at all (not even
+# DNS): each request carries its own closes and the service calls nothing.
+# Whether the cluster enforces this depends on its network plugin; the policy
+# states the intent either way.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: quant-btc-api
+  labels:
+    app.kubernetes.io/name: quant-btc-api
+    app.kubernetes.io/part-of: quant-btc
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: quant-btc-api
+  # Egress is listed with no egress rules, so all egress is denied.
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000

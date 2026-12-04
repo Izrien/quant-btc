@@ -1,0 +1,12 @@
+# Allowlist: the build context holds only what the API image needs.
+# Everything else, including .env, data/, models/ and the rest of src/, never
+# reaches the Docker daemon, so it cannot end up in a layer.
+*
+!LICENSE
+!NOTICE
+!requirements-api.txt
+!src/__init__.py
+!src/api/
+!src/vol1_core/
+**/__pycache__
+**/*.py[cod]

@@ -1,0 +1,204 @@
+name: kind checks
+description: >-
+  ADR-016 §5's checks, in one copy for CI's k8s job and the release workflow.
+  Takes the image the calling job built as quant-btc-api:local and does the
+  rest: install kind, kubectl and kubeconform (pins.env), create a kind
+  cluster, validate both overlays, load the image, enforce Pod Security
+  "restricted", deploy k8s/overlays/kind, require every pod to run that image,
+  check /health and /forecast through the Service, and record peak memory.
+
+# Every step runs with `shell: bash` (bash -eo pipefail), which a composite
+# action requires.
+runs:
+  using: composite
+  steps:
+    - name: Load the pins and names
+      shell: bash
+      run: |
+        grep -E '^[A-Z0-9_]+=' "$GITHUB_ACTION_PATH/pins.env" | tee -a "$GITHUB_ENV"
+        # The fixed local name k8s/overlays/kind deploys (imagePullPolicy
+        # Never): the calling job builds the image under it.
+        {
+          echo "IMAGE=quant-btc-api:local"
+          echo "CLUSTER=quant-btc"
+          echo "APP_LABEL=app.kubernetes.io/name=quant-btc-api"
+        } | tee -a "$GITHUB_ENV"
+
+    - name: Install kind, kubectl and kubeconform (pinned, checksums verified)
+      shell: bash
+      run: |
+        curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+        curl -sSfL -o kubectl "https://dl.k8s.io/release/${K8S_VERSION}/bin/linux/amd64/kubectl"
+        curl -sSfL -o kubeconform.tar.gz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+        printf '%s  %s\n' \
+          "$KIND_SHA256" kind \
+          "$KUBECTL_SHA256" kubectl \
+          "$KUBECONFORM_SHA256" kubeconform.tar.gz \
+          | sha256sum --check --strict
+        tar -xzf kubeconform.tar.gz kubeconform
+        sudo install -m 0755 kind kubectl kubeconform /usr/local/bin/
+        rm kind kubectl kubeconform kubeconform.tar.gz
+        for tool in kind kubectl kubeconform; do
+          test "$(command -v "$tool")" = "/usr/local/bin/$tool"
+        done
+        kind version
+        kubectl version --client
+        kubeconform -v
+
+    - name: Create the kind cluster
+      shell: bash
+      run: kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 180s
+
+    - name: Validate both overlays against the node's Kubernetes version
+      # The rendered manifests, not the kustomization files. -strict rejects
+      # any field the schema does not define; a missing schema is an error.
+      shell: bash
+      run: |
+        server="$(kubectl version -o json | python3 -c 'import json, sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')"
+        echo "kind node runs Kubernetes $server"
+        test "$server" = "$K8S_VERSION"
+        for overlay in kind eks; do
+          kubectl kustomize "k8s/overlays/$overlay" > "rendered-$overlay.yaml"
+          kubeconform -strict -summary -kubernetes-version "${server#v}" \
+            -schema-location "$SCHEMA_LOCATION" "rendered-$overlay.yaml"
+        done
+
+    - name: Load the image into the kind node
+      shell: bash
+      run: kind load docker-image "$IMAGE" --name "$CLUSTER"
+
+    - name: Enforce Pod Security "restricted" on the default namespace
+      # The level infra/terraform enforces on the quant-btc namespace, pinned
+      # to the node's minor version (v1.37.0 -> v1.37). A pod in k8s/base
+      # that breaks it is refused, and the rollout below then fails.
+      shell: bash
+      run: |
+        kubectl label namespace default --overwrite \
+          pod-security.kubernetes.io/enforce=restricted \
+          "pod-security.kubernetes.io/enforce-version=${K8S_VERSION%.*}"
+        kubectl get namespace default --show-labels
+
+    - name: Deploy the kind overlay and wait for the rollout
+      shell: bash
+      run: |
+        kubectl apply -k k8s/overlays/kind
+        kubectl rollout status deployment/quant-btc-api --timeout=180s
+
+    - name: Every pod runs the image the calling job built
+      # docker's image ID is the manifest digest with the containerd image
+      # store and the config digest with the classic one. crictl inspecti on
+      # the node gives the loaded image's ID, its config digest, and its
+      # repo digest, the name `kind load` imports under; a pod's imageID is
+      # one of the two. The repo digest is the top-level digest of the
+      # archive `kind load` exports, which is not docker's ID, so the link
+      # is the config digest: read from `docker save`, each blob checked
+      # against its digest, it must equal the node's image ID.
+      shell: bash
+      run: |
+        built="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+        docker save --output image.tar "$IMAGE"
+        docker exec "${CLUSTER}-control-plane" crictl inspecti -o json "docker.io/library/${IMAGE}" > node-image.json
+        kubectl get deployment quant-btc-api -o json > deployment.json
+        kubectl get pods -l "$APP_LABEL" -o json > pods.json
+        python3 - "$built" <<'PY'
+        import hashlib
+        import json
+        import sys
+        import tarfile
+
+        built = sys.argv[1]
+        with tarfile.open("image.tar") as tar:
+            tops = [m["digest"] for m in json.load(tar.extractfile("index.json"))["manifests"]]
+            algo, hexdigest = built.split(":", 1)
+            data = tar.extractfile(f"blobs/{algo}/{hexdigest}").read()
+        if hashlib.new(algo, data).hexdigest() != hexdigest:
+            sys.exit(f"{built}: archive content does not match its digest")
+        image = json.loads(data)
+        # A manifest lists layers and names its config; a config does not.
+        config = image["config"]["digest"] if "layers" in image else built
+        node = json.load(open("node-image.json"))["status"]
+        digests = node.get("repoDigests") or []
+        replicas = json.load(open("deployment.json"))["spec"]["replicas"]
+        pods = json.load(open("pods.json"))["items"]
+        print("docker image ID:", built, "(a manifest)" if "layers" in image else "(a config)")
+        print("its config digest:", config)
+        print("saved archive's top-level digests:", tops)
+        print("node image ID:", node["id"])
+        print("node repo digests:", digests)
+        ok = node["id"] == config and len(pods) == replicas
+        for pod in pods:
+            for status in pod["status"]["containerStatuses"]:
+                image_id = status["imageID"]
+                match = image_id == node["id"] or image_id in digests
+                print(pod["metadata"]["name"], status["name"], image_id, "ok" if match else "MISMATCH")
+                ok = ok and match
+        print(f"{len(pods)} pods, {replicas} replicas")
+        sys.exit(0 if ok else 1)
+        PY
+
+    - name: Forward the Service to 127.0.0.1:8000
+      shell: bash
+      run: |
+        nohup kubectl port-forward service/quant-btc-api 8000:8000 > port-forward.log 2>&1 &
+        for _ in $(seq 30); do
+          if curl -s -o /dev/null http://127.0.0.1:8000/health; then exit 0; fi
+          sleep 1
+        done
+        cat port-forward.log
+        exit 1
+
+    - name: API /health returns 200
+      shell: bash
+      run: |
+        code="$(curl -sS -o health.json -w '%{http_code}' http://127.0.0.1:8000/health)"
+        cat health.json
+        echo
+        test "$code" = 200
+        test "$(cat health.json)" = '{"status":"ok"}'
+
+    - name: API /forecast serves a synthetic request
+      # The docker job's request and checks, through the Service.
+      shell: bash
+      run: |
+        python3 -m tests.api_synthetic > request.json
+        code="$(curl -sS -o response.json -w '%{http_code}' -X POST \
+          -H 'content-type: application/json' --data-binary @request.json \
+          http://127.0.0.1:8000/forecast)"
+        cat response.json
+        echo
+        test "$code" = 200
+        python3 -c 'import json, math, sys; f = json.load(open("response.json"))["forecasts"]; sys.exit(0 if len(f) == 2 and all(math.isfinite(v) and v > 0 for v in f.values()) else 1)'
+
+    - name: Container peak memory
+      # cgroup v2 memory.peak: the most the container has used since it
+      # started, in bytes; memory.max is its limit. The peak counts page
+      # cache, which the kernel reclaims before an OOM kill, so it bounds
+      # the need from above; memory.stat's anon is the unreclaimable part
+      # now. The port-forward sends every request to one pod, so the higher
+      # peak is the one that served /forecast. The image's own cat reads the
+      # files.
+      shell: bash
+      run: |
+        for pod in $(kubectl get pods -l "$APP_LABEL" -o name); do
+          peak="$(kubectl exec "$pod" -c api -- cat /sys/fs/cgroup/memory.peak)"
+          limit="$(kubectl exec "$pod" -c api -- cat /sys/fs/cgroup/memory.max)"
+          anon="$(kubectl exec "$pod" -c api -- cat /sys/fs/cgroup/memory.stat | awk '$1 == "anon" { print $2 }')"
+          for value in "$peak" "$limit" "$anon"; do
+            case "$value" in
+              '' | *[!0-9]*) echo "not a byte count: '$value' (peak, max, anon)"; exit 1 ;;
+            esac
+          done
+          line="${pod#pod/}: memory.peak ${peak} B ($((peak / 1048576)) MiB, $((100 * peak / limit)) % of memory.max ${limit} B); anon now $((anon / 1048576)) MiB"
+          echo "$line"
+          echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+        done
+
+    - name: Cluster state and logs
+      if: failure()
+      shell: bash
+      run: |
+        kubectl get all,poddisruptionbudget,networkpolicy -o wide || true
+        kubectl describe pods -l "$APP_LABEL" || true
+        kubectl logs -l "$APP_LABEL" --all-containers --prefix --tail=200 || true
+        kubectl get events --sort-by=.lastTimestamp || true
+        cat port-forward.log || true

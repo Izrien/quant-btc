@@ -1,0 +1,27 @@
+# Trivy exceptions for the served image. The release scan (ADR-016 §7) passes
+# this file with --ignorefile; nothing else reads it. Each entry says why the
+# service cannot reach the finding and expires on its exp: date, after which
+# the scan fails on it again. Delete an entry as soon as a base build at least
+# 14 days old carries the fix.
+
+# zlib1g, CVE-2026-85091 (HIGH): a heap overflow in zlib's gzip-file write
+# path, reached when a gz* write follows a failed write(). The service writes
+# no gzip file: src/api and src/vol1_core use no zlib, gzip or compression.
+CVE-2026-85091 exp:2027-01-01
+
+# libzstd1, CVE-2026-124851 (HIGH): crafted zstd data can leak an internal
+# buffer to whoever submits it and reads the decompressed output. The service
+# decompresses nothing it receives: requests are plain JSON, and src/api and
+# src/vol1_core use no zstd, zlib, gzip or compression.
+CVE-2026-124851 exp:2027-01-01
+
+# libssl3t64, openssl and openssl-provider-legacy 3.5.7-1~deb13u3,
+# CVE-2026-107494 and CVE-2026-124709 (both HIGH): denial of service in
+# OpenSSL's QUIC stack (unbounded QUIC frame queueing; a memory leak in QUIC
+# stream handling). Not reachable here: CPython's ssl module has no QUIC API,
+# and the API serves plain HTTP (uvicorn on port 8000, no TLS). Fixed in
+# 3.5.10-1~deb13u1 by DSA-6682-1 on 2026-12-04, so no base image carrying the
+# fix passes the 14-day rule before 2026-12-18. Remove both entries when the
+# base moves to a build with openssl >= 3.5.10-1~deb13u1.
+CVE-2026-107494 exp:2027-01-01
+CVE-2026-124709 exp:2027-01-01

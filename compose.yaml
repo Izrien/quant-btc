@@ -1,0 +1,30 @@
+# Local stack for the forecasting service: the API alone.
+#
+#   docker compose up --build --wait
+#   curl http://127.0.0.1:8000/health
+#   docker compose down
+#
+# The image serves src/api/artifacts/vol1_models.json. To serve the synthetic
+# artifact instead, add compose.ci.yaml:
+#
+#   docker compose -f compose.yaml -f compose.ci.yaml up --build --wait
+#
+# There is no MLflow server (ADR-014): the model registry is a local SQLite
+# store that the image never calls. No credentials and no data volume. Ports
+# bind to loopback only.
+
+# A fixed project name, so container and network names do not depend on the
+# checkout's directory (worktrees have different names).
+name: quant-btc
+
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The healthcheck is the image's HEALTHCHECK. The process writes nothing,
+    # so the root filesystem can be read-only.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

@@ -1,0 +1,317 @@
+name: Release
+
+# ADR-016 §7. A version tag builds the API image once, scans it with Trivy,
+# runs §5's kind checks on it (.github/actions/kind-checks), and only then
+# pushes it to GitHub's container registry, so nothing unscanned or untested is
+# published. A pull request that changes the image or this pipeline runs the
+# same job as a dry run, which never logs in and never pushes. There is no
+# manual trigger.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/**
+      - Dockerfile
+      - .dockerignore
+      - requirements-api.txt
+      - .trivyignore
+
+# Nothing by default; each job asks for what it uses.
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read    # check out the repository
+      packages: write   # push to GHCR (tag runs only)
+    outputs:
+      image: ${{ steps.names.outputs.image }}
+      version: ${{ steps.names.outputs.version }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      # The fixed local name k8s/overlays/kind deploys (imagePullPolicy Never).
+      IMAGE: quant-btc-api:local
+      # Pinned by version and SHA-256 (from the release's checksums file),
+      # verified below. The release binary, not an action: Trivy's March 2026
+      # compromise hit v0.69.4, the Docker Hub images 0.69.5 and 0.69.6, and
+      # the trivy-action and setup-trivy tags; this job uses none of them.
+      TRIVY_VERSION: 0.76.2
+      TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          # The job runs downloaded binaries; none needs the token. A tag run
+          # fetches every branch's history, for the main check below.
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: The tag is vMAJOR.MINOR.PATCH and its commit is on main
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::tag $TAG is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag $TAG points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+          echo "tag $TAG: commit $GITHUB_SHA is on main"
+
+      - name: Image names
+        # GHCR wants lower case. A tag run publishes the version without its
+        # v (v1.2.3 -> 1.2.3) and the commit SHA; a dry run builds under
+        # pr-<number> instead, a tag it never pushes.
+        id: names
+        env:
+          TAG: ${{ github.ref_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/quant-btc-api"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            version="${TAG#v}"
+          else
+            version="pr-${PR_NUMBER}"
+          fi
+          {
+            echo "GHCR_IMAGE=$image"
+            echo "VERSION=$version"
+          } | tee -a "$GITHUB_ENV"
+          {
+            echo "image=$image"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the image once, under its local name and both GHCR tags
+        # No provenance attestation, so the image is one manifest (the kind
+        # checks' image check reads its config). The source label links the
+        # GHCR package to this repository.
+        run: |
+          docker build --provenance=false \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --tag "$IMAGE" \
+            --tag "${GHCR_IMAGE}:${VERSION}" \
+            --tag "${GHCR_IMAGE}:${GITHUB_SHA}" \
+            .
+          docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -F -e "$IMAGE" -e "$GHCR_IMAGE"
+
+      - name: Install Trivy (pinned, checksum verified)
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          printf '%s  %s\n' "$TRIVY_SHA256" trivy.tar.gz | sha256sum --check --strict
+          tar -xzf trivy.tar.gz trivy
+          sudo install -m 0755 trivy /usr/local/bin/
+          rm trivy trivy.tar.gz
+          test "$(command -v trivy)" = /usr/local/bin/trivy
+          trivy --version
+
+      - name: Scan the image with Trivy (fails on any finding)
+        # The local image, never a registry copy: fixable CRITICAL and HIGH
+        # vulnerabilities, less the exceptions in .trivyignore, each of which
+        # expires on its date. The table goes to the log and the step summary.
+        run: |
+          status=0
+          trivy image --image-src docker --scanners vuln \
+            --severity CRITICAL,HIGH --ignore-unfixed --ignorefile .trivyignore \
+            --exit-code 1 --no-progress --format table --output trivy.txt \
+            "$IMAGE" || status=$?
+          if [ ! -f trivy.txt ]; then
+            echo "::error::Trivy wrote no report (exit $status)"
+            exit 1
+          fi
+          cat trivy.txt
+          {
+            echo "### Trivy ${TRIVY_VERSION}: fixable CRITICAL and HIGH findings, less .trivyignore"
+            echo '```'
+            cat trivy.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: kind checks (ADR-016 §5)
+        uses: ./.github/actions/kind-checks
+
+      - name: Log in to GHCR
+        # Tag runs only, after every check above. Of the steps after the
+        # checkout, this is the only one given the workflow token; docker keeps
+        # the login until the logout step.
+        if: github.event_name == 'push'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push both tags and record the digest
+        # The digest is the registry's, read back for each tag: both must name
+        # the same manifest.
+        id: push
+        if: github.event_name == 'push'
+        run: |
+          docker push "${GHCR_IMAGE}:${VERSION}"
+          docker push "${GHCR_IMAGE}:${GITHUB_SHA}"
+          digest_of() {
+            docker buildx imagetools inspect "$1" | awk '$1 == "Digest:" { print $2; exit }'
+          }
+          digest="$(digest_of "${GHCR_IMAGE}:${VERSION}")"
+          by_sha="$(digest_of "${GHCR_IMAGE}:${GITHUB_SHA}")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || [ "$digest" != "$by_sha" ]; then
+            echo "::error::tags ${VERSION} and ${GITHUB_SHA} name '${digest}' and '${by_sha}'"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          line="Pushed ${GHCR_IMAGE}@${digest} as ${VERSION} and ${GITHUB_SHA}"
+          echo "$line"
+          echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always() && github.event_name == 'push'
+        run: docker logout ghcr.io
+
+  deploy-eks:
+    # ADR-016 §6-§7: deploy the released image to EKS. Written but disabled
+    # until a cluster exists. It runs only on a tag push whose release job
+    # succeeded, and only when the repository variable EKS_DEPLOY_ENABLED is
+    # 'true'. That variable is unset, so the job never runs now. The gate is a
+    # variable because a job's condition cannot read secrets. The role, region,
+    # cluster name and ECR repository URL are repository secrets (masked in the
+    # logs), so none of them is in the repository. The job uses the cloud CLI
+    # preinstalled on the runner, which is not pinned. To enable it:
+    #   1. apply infra/terraform (ADR-016, Risk: check current pricing first);
+    #   2. set the repository secrets EKS_DEPLOY_ROLE_ARN, ECR_REPOSITORY_URL
+    #      and EKS_CLUSTER_NAME from its outputs github_deploy_role_arn,
+    #      ecr_repository_url and cluster_name, and EKS_REGION to its region;
+    #   3. install the cloud CLI in this job pinned by version and SHA-256,
+    #      as the other tools are, instead of using the runner's copy;
+    #   4. set the repository variable EKS_DEPLOY_ENABLED to 'true'.
+    needs: release
+    if: github.event_name == 'push' && vars.EKS_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One deploy at a time; a second tag waits instead of cancelling a rollout.
+    concurrency:
+      group: deploy-eks
+      cancel-in-progress: false
+    permissions:
+      id-token: write   # the OIDC token the deploy role trusts (v* tags only)
+      packages: read    # read the released image from GHCR
+      contents: read    # check out k8s/overlays/eks
+    env:
+      # Pinned by version and SHA-256 (from the release's checksums file),
+      # verified below.
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+      GHCR_IMAGE: ${{ needs.release.outputs.image }}
+      VERSION: ${{ needs.release.outputs.version }}
+      DIGEST: ${{ needs.release.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check the release outputs and the target's URL
+        # Each value goes into a command, a sed expression or a manifest
+        # below, so each must have its exact form.
+        env:
+          ECR_REPOSITORY_URL: ${{ secrets.ECR_REPOSITORY_URL }}
+        run: |
+          check() {
+            if [[ ! "$2" =~ $3 ]]; then
+              echo "::error::$1 does not have the expected form"
+              exit 1
+            fi
+          }
+          check "the image name" "$GHCR_IMAGE" '^ghcr\.io/[a-z0-9-]+/quant-btc-api$'
+          check "the version" "$VERSION" '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          check "the digest" "$DIGEST" '^sha256:[0-9a-f]{64}$'
+          check ECR_REPOSITORY_URL "$ECR_REPOSITORY_URL" '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(\.cn)?/[a-z0-9]+([._/-][a-z0-9]+)*$'
+          echo "release ${VERSION}: ${GHCR_IMAGE}@${DIGEST}"
+
+      - name: Install kubectl and crane (pinned, checksums verified)
+        # kubectl's pin is the kind checks' (one copy, in pins.env): the
+        # cluster runs the same Kubernetes minor version (infra/terraform).
+        working-directory: ${{ runner.temp }}
+        run: |
+          pins="$GITHUB_WORKSPACE/.github/actions/kind-checks/pins.env"
+          K8S_VERSION="$(sed -n 's/^K8S_VERSION=//p' "$pins")"
+          KUBECTL_SHA256="$(sed -n 's/^KUBECTL_SHA256=//p' "$pins")"
+          curl -sSfL -o kubectl "https://dl.k8s.io/release/${K8S_VERSION}/bin/linux/amd64/kubectl"
+          curl -sSfL -o crane.tar.gz "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          printf '%s  %s\n' \
+            "$KUBECTL_SHA256" kubectl \
+            "$CRANE_SHA256" crane.tar.gz \
+            | sha256sum --check --strict
+          tar -xzf crane.tar.gz crane
+          sudo install -m 0755 kubectl crane /usr/local/bin/
+          rm kubectl crane crane.tar.gz
+          for tool in kubectl crane; do
+            test "$(command -v "$tool")" = "/usr/local/bin/$tool"
+          done
+          kubectl version --client
+          crane version
+
+      - name: Assume the deploy role through OIDC
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.EKS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.EKS_REGION }}
+          mask-aws-account-id: true
+          role-duration-seconds: 1200
+
+      - name: Copy the released image from GHCR to ECR
+        # crane copies the manifest byte for byte, so ECR holds the same
+        # digest; the check below requires it. ECR's tags are immutable, so a
+        # re-run finds the tag already there and only checks it.
+        env:
+          ECR_REPOSITORY_URL: ${{ secrets.ECR_REPOSITORY_URL }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          registry="${ECR_REPOSITORY_URL%%/*}"
+          echo "::add-mask::$registry"
+          printf '%s' "$GHCR_TOKEN" | crane auth login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          aws ecr get-login-password | crane auth login "$registry" --username AWS --password-stdin
+          if crane digest "${ECR_REPOSITORY_URL}:${VERSION}" > /dev/null 2>&1; then
+            echo "ECR already holds ${VERSION}"
+          else
+            crane copy "${GHCR_IMAGE}@${DIGEST}" "${ECR_REPOSITORY_URL}:${VERSION}"
+          fi
+          copied="$(crane digest "${ECR_REPOSITORY_URL}:${VERSION}")"
+          crane auth logout ghcr.io
+          crane auth logout "$registry"
+          if [ "$copied" != "$DIGEST" ]; then
+            echo "::error::ECR holds ${copied} under ${VERSION}, not ${DIGEST}"
+            exit 1
+          fi
+
+      - name: Render k8s/overlays/eks with the ECR digest (not committed)
+        # The overlay's REGISTRY/quant-btc-api@sha256:IMAGE_DIGEST becomes the
+        # ECR repository at the released digest, in a file under the runner's
+        # temporary directory that nothing commits.
+        env:
+          ECR_REPOSITORY_URL: ${{ secrets.ECR_REPOSITORY_URL }}
+        run: |
+          placeholder='REGISTRY/quant-btc-api@sha256:IMAGE_DIGEST'
+          rendered="$RUNNER_TEMP/eks.yaml"
+          kubectl kustomize k8s/overlays/eks > "$rendered"
+          test "$(grep -c -F "$placeholder" "$rendered")" = 1
+          sed -i "s|${placeholder}|${ECR_REPOSITORY_URL}@${DIGEST}|" "$rendered"
+          if grep -q -E 'REGISTRY|IMAGE_DIGEST' "$rendered"; then
+            echo "::error::a placeholder is left in the rendered overlay"
+            exit 1
+          fi
+          test "$(grep -c -F "${ECR_REPOSITORY_URL}@${DIGEST}" "$rendered")" = 1
+
+      - name: Apply it and wait for the rollout in quant-btc
+        env:
+          EKS_CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --kubeconfig "$KUBECONFIG"
+          kubectl apply -f "$RUNNER_TEMP/eks.yaml"
+          kubectl --namespace quant-btc rollout status deployment/quant-btc-api --timeout=300s

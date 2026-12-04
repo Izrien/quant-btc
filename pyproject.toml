@@ -1,0 +1,113 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quant-btc"
+version = "1.0.0"
+description = "Pre-registered BTCUSDT volatility forecasting (log-HAR-RV vs GARCH(1,1)-t) and its forecasting service"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "statsmodels>=0.14",
+    "python-dotenv>=1.0",
+    "requests>=2.31",
+    "python-binance>=1.0.19",
+    "hmmlearn>=0.3",        # Hidden Markov Model regime detection
+    "scikit-learn>=1.5",    # required by hmmlearn
+    "arch>=8.0",            # GARCH volatility modeling
+    "joblib>=1.5",          # parallel computation, used by hmmlearn/sklearn
+    "pyarrow>=15.0",        # parquet engine for pandas (binance_client.py klines cache)
+    "pandera>=0.33",        # DataFrame contracts (src/data/schemas.py, PREREG-000 §2)
+    "pyyaml>=6.0",          # YAML (tests/test_mypy_src_hook.py)
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "ruff>=0.5",
+    "mypy>=1.8",
+    "pre-commit>=3.6",
+    "httpx2>=2.13",         # fastapi.testclient (tests/test_api.py); starlette >= 1.7 deprecates httpx there
+    "pytest-cov==7.1.0",    # CI's coverage floor (v1 plan 2.8); 2026-03-21 release, pinned exactly
+    "coverage==7.16.2",     # pytest-cov's engine; 2026-09-27 release, pinned so every pin is >= 14 days old
+]
+# Forecasting service (src/api/). The image installs the exact closure
+# from requirements-api.txt instead (Dockerfile).
+api = [
+    "fastapi>=0.142",
+    "uvicorn>=0.54",
+]
+# Model registry of the served fits (ADR-014): local SQLite store, used by
+# scripts/vol1_serving_fit.py and its tests only. Never in the image. Pinned
+# exactly, so CI tests the registry it documents. 3.18.0 (uploaded 2026-11-03)
+# replaced 3.16.1 on 2026-12-04, which had one critical and two high advisories.
+mlflow = [
+    "mlflow==3.18.0",
+]
+
+# This tells setuptools WHERE to find the package code.
+# Without this, it scans the root — with src layout, we point it to src/.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+# Ruff replaces flake8 + isort + black in a single, fast tool.
+# These settings enforce PEP 8 with sensible defaults.
+[tool.ruff]
+line-length = 88
+target-version = "py311"          # CI runs Python 3.11
+
+[tool.ruff.format]
+# ruff >= 0.16 formats fenced Python blocks inside Markdown. README, ADRs
+# and reports are dated records, not formatter targets.
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import ordering)
+    "N",    # pep8-naming
+    "D",    # pydocstyle (docstrings)
+    "UP",   # pyupgrade (modern syntax)
+]
+ignore = [
+    "D100",  # missing docstring in public module (too noisy early on)
+    "D104",  # missing docstring in public package
+    "E501",  # line too long (line-length=88 still governs the formatter)
+    "N803",  # argument name should be lowercase (allow math notation, e.g. X)
+    "N806",  # variable in function should be lowercase (allow math notation)
+    "N816",  # mixedCase variable in global scope
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**"   = ["D"]              # tests don't need docstrings
+"scripts/**" = ["E402"]           # standalone scripts set sys.path before imports
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false  # permissive; tighten module by module
+ignore_missing_imports = true  # arch, hmmlearn et al. ship no type stubs
+
+[tool.pytest.ini_options]
+# Put the repo root on sys.path so `from src.… import …` resolves under the
+# `pytest` console-script (which, unlike `python -m pytest`, does not prepend
+# cwd). Makes `pytest tests/` the canonical, reproducible invocation.
+pythonpath = ["."]
+# Exclude `network` tests (perp-data checks that hit Binance, the
+# data.binance.vision archive and a second venue). They are not reproducible
+# in CI; run locally with `pytest -m network -s` and paste outputs into the PR.
+addopts = "-m 'not network'"
+markers = [
+    "network: marks tests that make real public-API / archive calls (deselected by default)",
+]

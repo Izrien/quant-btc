@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "prereg": "PREREG-003",
+  "amendments": [
+    "A1"
+  ],
+  "symbol": "BTCUSDT",
+  "git_sha": "0000000000000000000000000000000000000000",
+  "mlflow_run_id": "00000000000000000000000000000000",
+  "data": {
+    "file": "BTCUSDT/1h.parquet",
+    "file_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "n_bars": 26304,
+    "start": "2023-09-12",
+    "end": "2026-09-12"
+  },
+  "models": {
+    "log_har_rv": {
+      "name": "vol1-log-har-rv",
+      "registry_version": 1,
+      "cutoff": "2026-01-02",
+      "as_of": "2026-01-01",
+      "windows": [
+        1,
+        7,
+        30
+      ],
+      "beta": [
+        -0.6,
+        0.35,
+        0.35,
+        0.22
+      ],
+      "s2": 0.25,
+      "n_obs": 1000
+    },
+    "garch_1_1_t": {
+      "name": "vol1-garch-1-1-t",
+      "registry_version": 1,
+      "cutoff": "2026-01-02",
+      "as_of": "2026-01-01",
+      "burn_in": 104,
+      "omega": 3e-05,
+      "alpha": 0.08,
+      "beta": 0.88,
+      "nu": 5.0,
+      "persistence": 0.96,
+      "boundary": false,
+      "converged": true,
+      "n_lik": 1000,
+      "n_starts": 49,
+      "n_starts_ok": 49,
+      "loglik": 2500.0,
+      "loglik_spread": 0.0
+    }
+  }
+}

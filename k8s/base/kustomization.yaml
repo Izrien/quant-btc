@@ -1,0 +1,13 @@
+# The forecasting service on Kubernetes (ADR-016 §2–§4): one stateless
+# Deployment behind a ClusterIP Service, nothing exposed outside the cluster.
+# The overlays set the image reference and their environment's settings; the
+# base names the image without a registry, tag or digest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - poddisruptionbudget.yaml
+  - networkpolicy.yaml
