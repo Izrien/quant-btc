@@ -7,6 +7,12 @@
 - CI actions moved to their Node.js 24 releases, pinned by SHA: actions/checkout
   v7.0.1, actions/setup-python v7.1.0 and actions/upload-artifact v7.0.2.
 
+### Removed
+
+- python-dotenv as a direct dependency, since nothing imports it. It stays in
+  requirements.lock as a dependency of mlflow-skinny (the `mlflow` extra) and
+  was never in the image.
+
 ## [1.0.0] - 2026-12-04
 
 First public release.

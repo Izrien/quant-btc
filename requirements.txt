@@ -21,9 +21,6 @@ requests==2.34.2             # HTTP (also a python-binance dependency)
 pandera==0.33.1              # DataFrame contracts (src/data/schemas.py, PREREG-000)
 pyyaml==6.0.3                 # YAML (tests/test_mypy_src_hook.py)
 
-# --- Config ---
-python-dotenv==1.2.3         # Not imported by src/ (kept so the lock stays unchanged)
-
 # --- Visualization ---
 matplotlib==3.11.1
 

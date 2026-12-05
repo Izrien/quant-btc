@@ -13,7 +13,6 @@ dependencies = [
     "scipy>=1.11",
     "matplotlib>=3.8",
     "statsmodels>=0.14",
-    "python-dotenv>=1.0",
     "requests>=2.31",
     "python-binance>=1.0.19",
     "hmmlearn>=0.3",        # Hidden Markov Model regime detection
