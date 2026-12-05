@@ -307,9 +307,7 @@ python-dateutil==2.9.0.post0
 python-discovery==1.9.6
     # via virtualenv
 python-dotenv==1.2.3
-    # via
-    #   mlflow-skinny
-    #   quant-btc (pyproject.toml)
+    # via mlflow-skinny
 python-multipart==0.0.34
     # via mlflow-skinny
 pytz==2026.3.post1
